@@ -52,5 +52,32 @@
   function totals(data) {
     return { sales: data.invoices.reduce((s, i) => s + (Number(i.total) || 0), 0), debt: data.customers.filter(c => c.balance < 0).reduce((s, c) => s + Math.abs(c.balance), 0), credit: data.customers.filter(c => c.balance > 0).reduce((s, c) => s + c.balance, 0) };
   }
-  return { validateDatabase, createBackup, parseBackup, cartTotal, totals };
+  function normalizeYemenPhone(value) {
+    const raw = String(value == null ? '' : value).trim();
+    const digitsMap = '٠١٢٣٤٥٦٧٨٩';
+    const persianMap = '۰۱۲۳۴۵۶۷۸۹';
+    const ascii = raw.replace(/[٠-٩۰-۹]/g, ch => {
+      const arabic = digitsMap.indexOf(ch);
+      return String(arabic >= 0 ? arabic : persianMap.indexOf(ch));
+    });
+    if (!ascii || !/^\+?[0-9\s().-]+$/.test(ascii)) return null;
+    const digits = ascii.replace(/[^0-9]/g, '');
+    if (/^9677\d{8}$/.test(digits)) return digits;
+    if (/^7\d{8}$/.test(digits)) return '967' + digits;
+    return null;
+  }
+  function buildStatementText(customer, settings, formatAmount) {
+    if (!obj(customer) || !obj(settings)) throw new Error('بيانات كشف الحساب غير صالحة');
+    const amount = typeof formatAmount === 'function' ? formatAmount : value => String(value == null ? 0 : value);
+    const operations = Array.isArray(customer.ops) ? customer.ops : [];
+    const lines = operations.map(op => String(op.date || '') + ' - ' + String(op.desc || '') + ' - ' + amount(op.amount));
+    return [
+      'كشف حساب: ' + String(settings.name || 'المحل'),
+      'الزبون: ' + String(customer.name || ''),
+      'الرصيد الحالي: ' + amount(customer.balance),
+      'تفاصيل العمليات:',
+      ...(lines.length ? lines : ['لا توجد عمليات مسجلة'])
+    ].join('\n');
+  }
+  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText };
 });
