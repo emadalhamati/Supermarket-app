@@ -66,6 +66,16 @@
     if (/^7\d{8}$/.test(digits)) return '967' + digits;
     return null;
   }
+  function nextInvoiceNumber(invoices) {
+    const list = Array.isArray(invoices) ? invoices : [];
+    const highest = list.reduce((max, invoice) => {
+      const match = String(invoice && invoice.no || '').match(/(\d+)\s*$/);
+      return match ? Math.max(max, Number(match[1])) : max;
+    }, 1000);
+    let sequence = highest + 1;
+    while (list.some(invoice => String(invoice && invoice.no) === 'INV-' + String(sequence).padStart(4, '0'))) sequence++;
+    return 'INV-' + String(sequence).padStart(4, '0');
+  }
   function buildStatementText(customer, settings, formatAmount) {
     if (!obj(customer) || !obj(settings)) throw new Error('بيانات كشف الحساب غير صالحة');
     const amount = typeof formatAmount === 'function' ? formatAmount : value => String(value == null ? 0 : value);
@@ -79,5 +89,5 @@
       ...(lines.length ? lines : ['لا توجد عمليات مسجلة'])
     ].join('\n');
   }
-  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText };
+  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText, nextInvoiceNumber };
 });

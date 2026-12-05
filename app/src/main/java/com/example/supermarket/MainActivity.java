@@ -1,10 +1,14 @@
 package com.example.supermarket;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -24,6 +28,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 201, REQ_EXPORT = 202, REQ_IMAGE = 203;
@@ -31,6 +38,7 @@ public class MainActivity extends Activity {
     private String pendingExport;
     private ValueCallback<Uri[]> pendingFileCallback;
 
+    @SuppressLint("SetJavaScriptEnabled")
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         webView = new WebView(this);
@@ -121,7 +129,8 @@ public class MainActivity extends Activity {
                 intent.setType("text/plain");
                 intent.putExtra(Intent.EXTRA_SUBJECT, subject);
                 intent.putExtra(Intent.EXTRA_TEXT, text);
-                startActivity(Intent.createChooser(intent, "مشاركة"));
+                try { startActivity(Intent.createChooser(intent, "مشاركة")); }
+                catch (Exception e) { Toast.makeText(MainActivity.this, "لا يوجد تطبيق متاح للمشاركة", Toast.LENGTH_SHORT).show(); }
             });
         }
         @JavascriptInterface public void openUrl(String url) {
@@ -133,11 +142,33 @@ public class MainActivity extends Activity {
                 } catch (Exception e) { Toast.makeText(MainActivity.this, "تعذر فتح واتساب", Toast.LENGTH_SHORT).show(); }
             });
         }
+        @JavascriptInterface public void printPage() {
+            runOnUiThread(() -> {
+                try {
+                    PrintManager printManager = (PrintManager) getSystemService(android.content.Context.PRINT_SERVICE);
+                    if (printManager == null) {
+                        Toast.makeText(MainActivity.this, "خدمة الطباعة غير متاحة", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String jobName = "مبيعات السوبرماركت " + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+                    PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(jobName);
+                    PrintAttributes attributes = new PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .setResolution(new PrintAttributes.Resolution("pdf", "pdf", 600, 600))
+                        .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                        .build();
+                    printManager.print(jobName, adapter, attributes);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "تعذر بدء الطباعة", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
         @JavascriptInterface public void showStatementShareDialog(String text, String phone) {
             runOnUiThread(() -> showStatementShareDialogOnUi(text, phone));
         }
     }
 
+    @SuppressLint("SetTextI18n")
     private void showStatementShareDialogOnUi(String text, String rawPhone) {
         final String normalizedPhone = normalizeYemenPhone(rawPhone);
         LinearLayout content = new LinearLayout(this);
@@ -148,8 +179,8 @@ public class MainActivity extends Activity {
 
         TextView phoneStatus = new TextView(this);
         phoneStatus.setTextDirection(View.TEXT_DIRECTION_RTL);
-        phoneStatus.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_END);
-        phoneStatus.setGravity(Gravity.RIGHT | Gravity.TOP);
+        phoneStatus.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        phoneStatus.setGravity(Gravity.START | Gravity.TOP);
         phoneStatus.setTextSize(14);
         if (normalizedPhone == null) {
             phoneStatus.setText(rawPhone == null || rawPhone.trim().isEmpty()
@@ -162,13 +193,18 @@ public class MainActivity extends Activity {
         TextView preview = new TextView(this);
         preview.setText(text == null ? "" : text);
         preview.setTextDirection(View.TEXT_DIRECTION_RTL);
-        preview.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_END);
-        preview.setGravity(Gravity.RIGHT | Gravity.TOP);
+        preview.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        preview.setGravity(Gravity.START | Gravity.TOP);
         preview.setTextSize(16);
         preview.setTextIsSelectable(true);
         int innerPadding = (int) (8 * getResources().getDisplayMetrics().density);
         preview.setPadding(innerPadding, innerPadding, innerPadding, innerPadding);
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new ScrollView(this) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int maxHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.45);
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST));
+            }
+        };
         scroll.addView(preview, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         content.addView(phoneStatus, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -262,6 +298,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (webView != null && webView.canGoBack()) webView.goBack(); else super.onBackPressed();
     }
