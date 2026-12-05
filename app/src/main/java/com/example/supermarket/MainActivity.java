@@ -3,6 +3,7 @@ package com.example.supermarket;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -35,6 +36,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 201, REQ_EXPORT = 202, REQ_IMAGE = 203;
     private WebView webView;
+    private WebView printWebView;
     private String pendingExport;
     private ValueCallback<Uri[]> pendingFileCallback;
 
@@ -166,6 +168,45 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void showStatementShareDialog(String text, String phone) {
             runOnUiThread(() -> showStatementShareDialogOnUi(text, phone));
         }
+        @JavascriptInterface public void printHtml(String html) {
+            runOnUiThread(() -> printHtmlOnUi(html));
+        }
+    }
+
+    private void printHtmlOnUi(String html) {
+        if (html == null || html.trim().isEmpty()) {
+            Toast.makeText(this, "لا يوجد مستند قابل للطباعة", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final WebView printView = new WebView(this);
+        printView.setBackgroundColor(0xFFFFFFFF);
+        WebSettings printSettings = printView.getSettings();
+        printSettings.setJavaScriptEnabled(false);
+        printSettings.setBlockNetworkLoads(true);
+        printView.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                if (printManager == null) {
+                    Toast.makeText(MainActivity.this, "خدمة الطباعة غير متاحة على هذا الجهاز", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                String jobName = "مبيعات السوبرماركت " + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
+                PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(jobName);
+                PrintAttributes attributes = new PrintAttributes.Builder()
+                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                    .build();
+                try {
+                    printManager.print(jobName, adapter, attributes);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "تعذر بدء الطباعة", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        if (printWebView != null) printWebView.destroy();
+        printWebView = printView;
+        printView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
     }
 
     @SuppressLint("SetTextI18n")
@@ -244,6 +285,7 @@ public class MainActivity extends Activity {
         String digits = formatted.replaceAll("[^0-9]", "");
         if (digits.matches("^9677\\d{8}$")) return digits;
         if (digits.matches("^7\\d{8}$")) return "967" + digits;
+        if (digits.matches("^07\\d{8}$")) return "967" + digits.substring(1);
         return null;
     }
 
@@ -304,6 +346,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (printWebView != null) { printWebView.destroy(); printWebView = null; }
         if (webView != null) { webView.removeJavascriptInterface("AndroidBridge"); webView.destroy(); }
         super.onDestroy();
     }

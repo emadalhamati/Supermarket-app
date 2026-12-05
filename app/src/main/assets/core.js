@@ -7,6 +7,12 @@
   const obj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
   const num = (x, min = -Infinity) => typeof x === 'number' && Number.isFinite(x) && x >= min;
   const text = x => typeof x === 'string';
+  const escapeHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const toNumber = (x, allowString = true) => {
+    if (typeof x === 'number') return x;
+    if (!allowString || !text(x) || !x.trim()) return NaN;
+    return Number(x);
+  };
   function validateDatabase(d) {
     if (!obj(d)) return { ok: false, error: 'بيانات التطبيق ليست كائناً صالحاً' };
     for (const k of ['products', 'customers', 'invoices', 'cart']) if (!Array.isArray(d[k])) return { ok: false, error: 'القائمة غير صالحة: ' + k };
@@ -64,6 +70,7 @@
     const digits = ascii.replace(/[^0-9]/g, '');
     if (/^9677\d{8}$/.test(digits)) return digits;
     if (/^7\d{8}$/.test(digits)) return '967' + digits;
+    if (/^07\d{8}$/.test(digits)) return '967' + digits.slice(1);
     return null;
   }
   function nextInvoiceNumber(invoices) {
@@ -89,5 +96,127 @@
       ...(lines.length ? lines : ['لا توجد عمليات مسجلة'])
     ].join('\n');
   }
-  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText, nextInvoiceNumber };
+  function validateProductInput(input) {
+    if (!obj(input)) return { ok: false, error: 'بيانات الصنف غير صالحة' };
+    const name = text(input.name) ? input.name.trim() : '';
+    const price = toNumber(input.price);
+    const stock = toNumber(input.stock);
+    if (!name) return { ok: false, error: 'اكتب اسم الصنف' };
+    if (!num(price, 0) || price <= 0) return { ok: false, error: 'أدخل سعراً رقمياً أكبر من صفر' };
+    if (!Number.isInteger(stock) || stock < 0) return { ok: false, error: 'أدخل كمية مخزون صحيحة غير سالبة' };
+    return { ok: true, value: { name, price: Math.round(price * 100) / 100, stock } };
+  }
+  function validateCustomerInput(input) {
+    if (!obj(input)) return { ok: false, error: 'بيانات الزبون غير صالحة' };
+    const name = text(input.name) ? input.name.trim() : '';
+    const phone = text(input.phone) ? input.phone.trim() : '';
+    const note = text(input.note) ? input.note.trim() : '';
+    if (!name) return { ok: false, error: 'اكتب اسم الزبون' };
+    if (phone && !normalizeYemenPhone(phone)) return { ok: false, error: 'رقم الهاتف غير صالح. استخدم 7XXXXXXXX أو 9677XXXXXXXX أو +9677XXXXXXXX.' };
+    return { ok: true, value: { name, phone, note } };
+  }
+  function applyProductEdit(data, id, input) {
+    if (!obj(data) || !Array.isArray(data.products)) return { ok: false, error: 'بيانات التطبيق غير صالحة' };
+    const product = data.products.find(p => obj(p) && String(p.id) === String(id));
+    if (!product) return { ok: false, error: 'الصنف غير موجود' };
+    const check = validateProductInput(input);
+    if (!check.ok) return check;
+    product.name = check.value.name;
+    product.price = check.value.price;
+    product.stock = check.value.stock;
+    return { ok: true, value: product };
+  }
+  function applyCustomerEdit(data, id, input) {
+    if (!obj(data) || !Array.isArray(data.customers)) return { ok: false, error: 'بيانات التطبيق غير صالحة' };
+    const customer = data.customers.find(c => obj(c) && String(c.id) === String(id));
+    if (!customer) return { ok: false, error: 'الزبون غير موجود' };
+    const check = validateCustomerInput(input);
+    if (!check.ok) return check;
+    customer.name = check.value.name;
+    customer.phone = check.value.phone;
+    customer.note = check.value.note;
+    let linkedInvoices = 0;
+    if (Array.isArray(data.invoices)) {
+      for (const invoice of data.invoices) {
+        if (!obj(invoice) || invoice.customerId === null || invoice.customerId === undefined) continue;
+        if (String(invoice.customerId) !== String(id)) continue;
+        invoice.phone = customer.phone;
+        invoice.cust = customer.name;
+        linkedInvoices += 1;
+      }
+    }
+    return { ok: true, value: customer, linkedInvoices };
+  }
+  function resolveInvoiceCustomer(invoice, customers) {
+    if (!obj(invoice)) return null;
+    const list = Array.isArray(customers) ? customers : [];
+    if (invoice.customerId !== null && invoice.customerId !== undefined && invoice.customerId !== '') {
+      const byId = list.find(c => obj(c) && String(c.id) === String(invoice.customerId));
+      if (byId) return byId;
+    }
+    const name = text(invoice.cust) ? invoice.cust.trim() : '';
+    if (!name) return null;
+    return list.find(c => obj(c) && String(c.name || '').trim() === name) || null;
+  }
+  function invoiceRecipient(invoice, customers) {
+    if (!obj(invoice)) return { ok: false, phone: null, rawPhone: '', customer: null, error: 'بيانات الفاتورة غير صالحة' };
+    const customer = resolveInvoiceCustomer(invoice, customers);
+    const candidates = [];
+    if (customer) candidates.push(customer.phone);
+    candidates.push(invoice.phone);
+    for (const candidate of candidates) {
+      const normalized = normalizeYemenPhone(candidate);
+      if (normalized) return { ok: true, phone: normalized, rawPhone: String(candidate == null ? '' : candidate).trim(), customer };
+    }
+    const raw = customer && String(customer.phone || '').trim() ? String(customer.phone).trim() : String(invoice.phone == null ? '' : invoice.phone).trim();
+    return {
+      ok: false,
+      phone: null,
+      rawPhone: raw,
+      customer,
+      error: raw
+        ? 'رقم واتساب غير صالح. صحح رقم الزبون ليصبح 7XXXXXXXX أو 9677XXXXXXXX ثم أعد المحاولة.'
+        : 'لا يوجد رقم واتساب مسجل لهذا الزبون. أضف الرقم في بيانات الزبون ثم أعد المحاولة.'
+    };
+  }
+  function buildInvoiceText(invoice, settings, formatAmount) {
+    if (!obj(invoice) || !obj(settings)) throw new Error('بيانات الفاتورة غير صالحة');
+    const amount = typeof formatAmount === 'function' ? formatAmount : value => String(value == null ? 0 : value);
+    const items = Array.isArray(invoice.items) ? invoice.items : [];
+    return [
+      'فاتورة ' + String(invoice.no || '') + ' من ' + String(settings.name || 'المحل'),
+      'الزبون: ' + String(invoice.cust || ''),
+      'التاريخ: ' + String(invoice.date || ''),
+      ...items.map(it => String(it.name || '') + ' × ' + String(it.qty == null ? '' : it.qty) + ' = ' + amount(it.total)),
+      'الإجمالي: ' + amount(invoice.total),
+      'النوع: ' + (invoice.type === 'cash' ? 'نقدي' : 'آجل')
+    ].join('\n');
+  }
+  function buildPrintDocument(options) {
+    if (!obj(options)) throw new Error('خيارات الطباعة غير صالحة');
+    const title = text(options.title) && options.title.trim() ? options.title.trim() : 'طباعة';
+    const body = text(options.bodyHtml) ? options.bodyHtml : '';
+    const margin = text(options.pageMargin) && options.pageMargin.trim() ? options.pageMargin.trim() : '12mm';
+    const css = [
+      '@page{size:A4;margin:' + margin + '}',
+      'html,body{margin:0;padding:0;background:#fff;color:#111}',
+      'body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;direction:rtl}',
+      'main.printable{display:block;padding:0;border:0;box-shadow:none;border-radius:0}',
+      '.noPrint{display:none!important}',
+      '.invHead{display:flex;justify-content:space-between;align-items:center;gap:14px;border-bottom:2px solid #0f766e;padding-bottom:13px;margin-bottom:14px}',
+      '.shopMeta{font-size:11px;color:#475569;line-height:1.8}.shopMeta b{font-size:16px;color:#0f172a}',
+      '.invLogo{width:54px;height:54px;border-radius:15px;object-fit:cover;background:#e6fffb;padding:5px}',
+      '.docTitle{font-size:19px;font-weight:900;margin:0 0 12px}',
+      '.metaGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#f8fafc;border-radius:12px;padding:11px;margin:10px 0 14px;font-size:12px}',
+      '.tableWrap{overflow:visible}',
+      'table{width:100%;border-collapse:collapse;font-size:10pt}',
+      'th,td{text-align:right;padding:6px;border-bottom:1px solid #edf1f5;vertical-align:top}',
+      'th{background:#f8fafc;color:#475569;font-weight:800}',
+      '.totalBox{display:flex;align-items:center;justify-content:space-between;background:#ecfdf5;color:#065f46;padding:13px;border-radius:12px;margin-top:12px;font-size:14px;font-weight:900}',
+      '.pos{color:#15803d}.neg{color:#b91c1c}.muted{color:#64748b}.hint{font-size:12px;color:#64748b;line-height:1.7;margin:10px 0 0}',
+      '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+    ].join('');
+    return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + escapeHtml(title) + '</title><style>' + css + '</style></head><body><main class="printable">' + body + '</main></body></html>';
+  }
+  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText, nextInvoiceNumber, validateProductInput, validateCustomerInput, applyProductEdit, applyCustomerEdit, resolveInvoiceCustomer, invoiceRecipient, buildInvoiceText, buildPrintDocument };
 });

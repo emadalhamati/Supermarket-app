@@ -12,6 +12,7 @@ test('normalizes Yemen mobile numbers in local, international, and Arabic-digit 
   assert.equal(Core.normalizeYemenPhone('967776540292'), '967776540292');
   assert.equal(Core.normalizeYemenPhone('+967 776 540 292'), '967776540292');
   assert.equal(Core.normalizeYemenPhone('٧٧٦٥٤٠٢٩٢'), '967776540292');
+  assert.equal(Core.normalizeYemenPhone('0776540292'), '967776540292');
 });
 
 test('rejects absent, malformed, and wrong-length phone numbers', () => {
