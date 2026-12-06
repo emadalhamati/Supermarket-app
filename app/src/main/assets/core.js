@@ -218,5 +218,55 @@
     ].join('');
     return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>' + escapeHtml(title) + '</title><style>' + css + '</style></head><body><main class="printable">' + body + '</main></body></html>';
   }
-  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText, nextInvoiceNumber, validateProductInput, validateCustomerInput, applyProductEdit, applyCustomerEdit, resolveInvoiceCustomer, invoiceRecipient, buildInvoiceText, buildPrintDocument };
+  function setActivePage(pages, activeId) {
+    if (!Array.isArray(pages) || !text(activeId)) return { ok: false, error: 'قائمة الصفحات غير صالحة' };
+    const list = pages.filter(page => page && text(page.id));
+    if (!list.some(page => page.id === activeId)) return { ok: false, error: 'الصفحة المطلوبة غير موجودة' };
+    for (const page of list) {
+      const active = page.id === activeId;
+      if (page.classList && typeof page.classList.toggle === 'function') page.classList.toggle('hidden', !active);
+      if (page.style && typeof page.style === 'object') page.style.display = active ? 'block' : 'none';
+      if (typeof page.setAttribute === 'function') page.setAttribute('aria-hidden', active ? 'false' : 'true');
+    }
+    return { ok: true, activeId };
+  }
+  function installPageRenderingRecovery(host) {
+    const doc = host && host.document;
+    if (!doc || typeof doc.querySelector !== 'function' || typeof doc.querySelectorAll !== 'function') return false;
+    const nav = doc.querySelector('.tabs');
+    if (!nav || typeof nav.addEventListener !== 'function') return false;
+    if (nav.dataset && nav.dataset.settingsPageRecovery === 'installed') return false;
+    if (nav.dataset) nav.dataset.settingsPageRecovery = 'installed';
+    nav.addEventListener('click', event => {
+      const target = event && event.target;
+      const button = target && typeof target.closest === 'function' ? target.closest('button[data-page]') : null;
+      if (!button || !button.dataset) return;
+      const id = button.dataset.page;
+      const state = setActivePage(Array.from(doc.querySelectorAll('.page') || []), id);
+      if (!state.ok) return;
+      const active = typeof doc.getElementById === 'function' ? doc.getElementById(id) : null;
+      if (active && active.style) {
+        active.style.width = '100%';
+        active.style.minWidth = '0';
+        active.style.visibility = 'visible';
+        active.style.transform = 'none';
+        if (id === 'settings') {
+          active.style.display = 'block';
+          void active.offsetHeight;
+        }
+      }
+      if (typeof host.scrollTo === 'function') {
+        try { host.scrollTo(0, 0); } catch (error) { /* WebView may not expose scrollTo consistently. */ }
+      }
+      if (typeof host.requestAnimationFrame === 'function') host.requestAnimationFrame(() => { if (active) void active.offsetHeight; });
+    }, false);
+    return true;
+  }
+  const browserHost = typeof globalThis !== 'undefined' ? globalThis : null;
+  if (browserHost && browserHost.document) {
+    const install = () => installPageRenderingRecovery(browserHost);
+    if (browserHost.document.readyState === 'loading' && typeof browserHost.document.addEventListener === 'function') browserHost.document.addEventListener('DOMContentLoaded', install, { once: true });
+    else install();
+  }
+  return { validateDatabase, createBackup, parseBackup, cartTotal, totals, normalizeYemenPhone, buildStatementText, nextInvoiceNumber, validateProductInput, validateCustomerInput, applyProductEdit, applyCustomerEdit, resolveInvoiceCustomer, invoiceRecipient, buildInvoiceText, buildPrintDocument, setActivePage, installPageRenderingRecovery };
 });
